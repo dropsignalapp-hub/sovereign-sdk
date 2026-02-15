@@ -1,9 +1,9 @@
+use crate::node_checker::NodeChecker;
+use crate::node_checker::NodeCheckerTask;
 use crate::node_discovery::ClusterInfo;
 use crate::node_discovery::ClusterUpdateNotifier;
 use crate::node_discovery::NodeDiscovery;
 use crate::node_discovery::NodeDiscoveryTask;
-use crate::root_hash_checker::ClusterRootHashChecker;
-use crate::root_hash_checker::ClusterRootHashCheckerTask;
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -11,7 +11,7 @@ use std::time::Duration;
 /// Service that keeps cluster info updated by running a [`NodeDiscovery`] task.
 pub struct ClusterInfoService {
     pub node_discovery_task: NodeDiscoveryTask,
-    pub root_hash_checker_task: ClusterRootHashCheckerTask,
+    pub root_hash_checker_task: NodeCheckerTask,
 }
 
 impl ClusterInfoService {
@@ -24,7 +24,7 @@ impl ClusterInfoService {
     ) -> Result<Self> {
         let node_discovery =
             NodeDiscovery::connect(connection_string, max_age, path, notifier).await?;
-        let root_hash_checker = ClusterRootHashChecker::new(node_discovery.receiver.clone())?;
+        let root_hash_checker = NodeChecker::new(node_discovery.receiver.clone())?;
 
         let node_discovery_task = node_discovery.spawn();
         let root_hash_checker_task = root_hash_checker.spawn();
