@@ -36,6 +36,10 @@ pub enum RootHashConsistency {
     NoData,
 }
 
+pub(crate) struct QueryOutput {
+    root_hash_check: RootHashCheck,
+}
+
 /// Result of one cluster-wide root-hash comparison at a specific slot.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RootHashCheck {
@@ -167,7 +171,7 @@ impl NodeChecker {
                 let nodes = flatten_cluster_nodes(&cluster_info);
                 let slot_hash = &reference_slot.hash;
 
-                let root_hash_check = self
+                let QueryOutput { root_hash_check } = self
                     .query_nodes_in_parallel(nodes, slot_hash, slot_number)
                     .await;
 
@@ -246,7 +250,7 @@ impl NodeChecker {
         nodes: Vec<NodeInfo>,
         slot_hash: &str,
         slot_number: u64,
-    ) -> RootHashCheck {
+    ) -> QueryOutput {
         let mut query_tasks = Vec::with_capacity(nodes.len());
 
         for node in nodes {
@@ -256,7 +260,7 @@ impl NodeChecker {
             let node_address = node.address;
             let slot_hash = slot_hash.to_owned();
 
-            let task = tokio::spawn(async move {
+            let root_hash_check_task = tokio::spawn(async move {
                 let slot = Self::get_slot(&http_client, &slot_hash, &node_address)
                     .await
                     .map_err(|err| {
@@ -265,13 +269,13 @@ impl NodeChecker {
 
                 Ok(slot.state_root)
             });
-            query_tasks.push((node_id, task));
+            query_tasks.push((node_id, root_hash_check_task));
         }
 
         let mut node_results = HashMap::new();
         let mut failed_nodes = Vec::new();
-        for (node_id, task) in query_tasks {
-            match task.await {
+        for (node_id, root_hash_check_task) in query_tasks {
+            match root_hash_check_task.await {
                 Ok(Ok(state_root)) => {
                     node_results.insert(node_id, state_root);
                 }
@@ -287,10 +291,12 @@ impl NodeChecker {
             }
         }
 
-        RootHashCheck {
-            slot_number,
-            node_results,
-            failed_nodes,
+        QueryOutput {
+            root_hash_check: RootHashCheck {
+                slot_number,
+                node_results,
+                failed_nodes,
+            },
         }
     }
 }
