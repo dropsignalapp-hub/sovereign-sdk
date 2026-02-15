@@ -38,6 +38,13 @@ pub enum RootHashConsistency {
 
 pub(crate) struct QueryOutput {
     root_hash_check: RootHashCheck,
+    latest_height_check: LatestHeightCheck,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct LatestHeightCheck {
+    pub(crate) node_results: HashMap<String, u64>,
+    pub(crate) failed_nodes: Vec<(String, String)>,
 }
 
 /// Result of one cluster-wide root-hash comparison at a specific slot.
@@ -171,7 +178,10 @@ impl NodeChecker {
                 let nodes = flatten_cluster_nodes(&cluster_info);
                 let slot_hash = &reference_slot.hash;
 
-                let QueryOutput { root_hash_check } = self
+                let QueryOutput {
+                    root_hash_check,
+                    latest_height_check,
+                } = self
                     .query_nodes_in_parallel(nodes, slot_hash, slot_number)
                     .await;
 
@@ -275,18 +285,27 @@ impl NodeChecker {
             query_tasks.push((node_id, root_hash_check_task, latest_height_check_task));
         }
 
-        let mut node_results = HashMap::new();
-        let mut failed_nodes = Vec::new();
+        let mut root_hash_check = RootHashCheck {
+            slot_number,
+            node_results: HashMap::new(),
+            failed_nodes: Vec::new(),
+        };
+
+        let mut latest_height_check = LatestHeightCheck {
+            node_results: HashMap::new(),
+            failed_nodes: Vec::new(),
+        };
+
         for (node_id, root_hash_check_task, latest_height_check_task) in query_tasks {
             match root_hash_check_task.await {
                 Ok(Ok(state_root)) => {
-                    node_results.insert(node_id, state_root);
+                    root_hash_check.node_results.insert(node_id, state_root);
                 }
                 Ok(Err(error_message)) => {
-                    failed_nodes.push((node_id, error_message));
+                    root_hash_check.failed_nodes.push((node_id, error_message));
                 }
                 Err(join_error) => {
-                    failed_nodes.push((
+                    root_hash_check.failed_nodes.push((
                         node_id,
                         format!("Root-hash query task failed to join: {join_error}"),
                     ));
@@ -295,11 +314,8 @@ impl NodeChecker {
         }
 
         QueryOutput {
-            root_hash_check: RootHashCheck {
-                slot_number,
-                node_results,
-                failed_nodes,
-            },
+            root_hash_check,
+            latest_height_check,
         }
     }
 }
