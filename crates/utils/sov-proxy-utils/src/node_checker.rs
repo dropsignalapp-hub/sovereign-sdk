@@ -54,6 +54,26 @@ pub(crate) struct LatestHeightCheck {
     pub(crate) failed_nodes: Vec<(String, String)>,
 }
 
+impl LatestHeightCheck {
+    fn spawn(
+        http_client: reqwest::Client,
+        node_id: String,
+        node_address: SocketAddr,
+    ) -> JoinHandle<std::result::Result<u64, String>> {
+        tokio::spawn(async move {
+            let height = NodeChecker::get_latest_height(&http_client, &node_address)
+                .await
+                .map_err(|err| {
+                    format!(
+                        "Failed to get latest heights from node {node_id} at {node_address}, error: {err}"
+                    )
+                })?;
+
+            Ok(height)
+        })
+    }
+}
+
 /// Result of one cluster-wide root-hash comparison at a specific slot.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RootHashCheck {
@@ -66,6 +86,26 @@ pub(crate) struct RootHashCheck {
 }
 
 impl RootHashCheck {
+    fn spawn(
+        http_client: reqwest::Client,
+        node_id: String,
+        node_address: SocketAddr,
+        slot_hash: String,
+        slot_number: u64,
+    ) -> JoinHandle<std::result::Result<String, String>> {
+        tokio::spawn(async move {
+            let slot = NodeChecker::get_slot(&http_client, &slot_hash, &node_address)
+                .await
+                .map_err(|err| {
+                    format!(
+                        "Failed to get slot {slot_number} ({slot_hash}) from node {node_id} at {node_address}, error: {err}"
+                    )
+                })?;
+
+            Ok(slot.state_root)
+        })
+    }
+
     /// Evaluates whether the observed root hashes are consistent.
     /// Returns `AllMatch` even when only one node responded.
     pub(crate) fn check_consistency(&self) -> RootHashConsistency {
@@ -279,36 +319,20 @@ impl NodeChecker {
         let mut query_tasks = Vec::with_capacity(nodes.len());
 
         for node in nodes {
-            let http_client = self.http_client.clone();
-            let http_client_for_height = self.http_client.clone();
             let node_id = node.node_id;
-            let node_id_for_root_hash_task = node_id.clone();
-            let node_id_for_height_task = node_id.clone();
             let node_address = node.address;
-            let node_address_for_height = node.address;
             let slot_hash = slot_hash.to_owned();
 
-            let root_hash_check_task = tokio::spawn(async move {
-                let slot = Self::get_slot(&http_client, &slot_hash, &node_address)
-                    .await
-                    .map_err(|err| {
-                        format!("Failed to get slot {slot_number} ({slot_hash}) from node {node_id_for_root_hash_task} at {node_address}, error: {err}")
-                    })?;
+            let root_hash_check_task = RootHashCheck::spawn(
+                self.http_client.clone(),
+                node_id.clone(),
+                node_address,
+                slot_hash,
+                slot_number,
+            );
 
-                Ok(slot.state_root)
-            });
-
-            let latest_height_check_task = tokio::spawn(async move {
-                let height = Self::get_latest_height(&http_client_for_height, &node_address_for_height)
-                    .await
-                    .map_err(|err| {
-                        format!(
-                            "Failed to get latest heights from node {node_id_for_height_task} at {node_address_for_height}, error: {err}"
-                        )
-                    })?;
-
-                Ok(height)
-            });
+            let latest_height_check_task =
+                LatestHeightCheck::spawn(self.http_client.clone(), node_id.clone(), node_address);
 
             query_tasks.push((node_id, root_hash_check_task, latest_height_check_task));
         }
