@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::sync::watch;
+use tokio::task::JoinError;
 use tokio::task::JoinHandle;
 
 /// Subset of slot fields returned by ledger APIs used for root-hash checking.
@@ -302,7 +303,7 @@ impl NodeChecker {
                     .await
                     .map_err(|err| {
                         format!(
-                            "Failed to get current heights from node {node_id_for_height_task} at {node_address_for_height}, error: {err}"
+                            "Failed to get latest heights from node {node_id_for_height_task} at {node_address_for_height}, error: {err}"
                         )
                     })?;
 
@@ -324,48 +325,46 @@ impl NodeChecker {
         };
 
         for (node_id, root_hash_check_task, latest_height_check_task) in query_tasks {
-            match root_hash_check_task.await {
-                Ok(Ok(state_root)) => {
-                    root_hash_check
-                        .node_results
-                        .insert(node_id.clone(), state_root);
-                }
-                Ok(Err(error_message)) => {
-                    root_hash_check
-                        .failed_nodes
-                        .push((node_id.clone(), error_message));
-                }
-                Err(join_error) => {
-                    root_hash_check.failed_nodes.push((
-                        node_id.clone(),
-                        format!("Root-hash query task failed to join: {join_error}"),
-                    ));
-                }
-            }
+            record_task_result(
+                node_id.clone(),
+                root_hash_check_task.await,
+                &mut root_hash_check.node_results,
+                &mut root_hash_check.failed_nodes,
+                "Root-hash query task failed to join",
+            );
 
-            match latest_height_check_task.await {
-                Ok(Ok(height)) => {
-                    latest_height_check
-                        .node_results
-                        .insert(node_id.clone(), height);
-                }
-                Ok(Err(error_message)) => {
-                    latest_height_check
-                        .failed_nodes
-                        .push((node_id.clone(), error_message));
-                }
-                Err(join_error) => {
-                    latest_height_check.failed_nodes.push((
-                        node_id,
-                        format!("Node height query task failed to join: {join_error}"),
-                    ));
-                }
-            }
+            record_task_result(
+                node_id,
+                latest_height_check_task.await,
+                &mut latest_height_check.node_results,
+                &mut latest_height_check.failed_nodes,
+                "Node height query task failed to join",
+            );
         }
 
         QueryOutput {
             root_hash_check,
             latest_height_check,
+        }
+    }
+}
+
+fn record_task_result<T>(
+    node_id: String,
+    task_result: Result<Result<T, String>, JoinError>,
+    node_results: &mut HashMap<String, T>,
+    failed_nodes: &mut Vec<(String, String)>,
+    join_error_label: &str,
+) {
+    match task_result {
+        Ok(Ok(value)) => {
+            node_results.insert(node_id, value);
+        }
+        Ok(Err(error_message)) => {
+            failed_nodes.push((node_id, error_message));
+        }
+        Err(join_error) => {
+            failed_nodes.push((node_id, format!("{join_error_label}: {join_error}")));
         }
     }
 }
