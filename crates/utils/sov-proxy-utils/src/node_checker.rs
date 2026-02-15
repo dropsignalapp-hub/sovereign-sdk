@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::node_check_metric::RootHashCheckMetric;
 use crate::node_discovery::ClusterInfo;
 use crate::node_discovery::NodeInfo;
@@ -15,6 +14,12 @@ struct Slot {
     number: u64,
     hash: String,
     state_root: String,
+}
+
+/// Response payload returned by the chain-state current-heights endpoint.
+#[derive(Debug, serde::Deserialize)]
+struct CurrentHeightsResponse {
+    value: (u64, u64),
 }
 
 /// Default timeout for HTTP requests to node APIs.
@@ -181,7 +186,7 @@ impl NodeChecker {
 
                 let QueryOutput {
                     root_hash_check,
-                    latest_height_check,
+                    latest_height_check: _latest_height_check,
                 } = self
                     .query_nodes_in_parallel(nodes, slot_hash, slot_number)
                     .await;
@@ -256,6 +261,14 @@ impl NodeChecker {
             })
     }
 
+    async fn get_latest_height(http_client: &reqwest::Client, address: &SocketAddr) -> Result<u64> {
+        let url = format!("http://{address}/modules/chain-state/state/current-heights");
+        let response = http_client.get(&url).send().await?;
+        let response = response.error_for_status()?;
+        let heights = response.json::<CurrentHeightsResponse>().await?;
+        Ok(heights.value.0)
+    }
+
     async fn query_nodes_in_parallel(
         &self,
         nodes: Vec<NodeInfo>,
@@ -266,22 +279,35 @@ impl NodeChecker {
 
         for node in nodes {
             let http_client = self.http_client.clone();
+            let http_client_for_height = self.http_client.clone();
             let node_id = node.node_id;
-            let node_id_for_task = node_id.clone();
+            let node_id_for_root_hash_task = node_id.clone();
+            let node_id_for_height_task = node_id.clone();
             let node_address = node.address;
+            let node_address_for_height = node.address;
             let slot_hash = slot_hash.to_owned();
 
             let root_hash_check_task = tokio::spawn(async move {
                 let slot = Self::get_slot(&http_client, &slot_hash, &node_address)
                     .await
                     .map_err(|err| {
-                        format!("Failed to get slot {slot_number} ({slot_hash}) from node {node_id_for_task} at {node_address}, error: {err}")
+                        format!("Failed to get slot {slot_number} ({slot_hash}) from node {node_id_for_root_hash_task} at {node_address}, error: {err}")
                     })?;
 
                 Ok(slot.state_root)
             });
 
-            let latest_height_check_task = tokio::spawn(async move { 2u64 });
+            let latest_height_check_task = tokio::spawn(async move {
+                let height = Self::get_latest_height(&http_client_for_height, &node_address_for_height)
+                    .await
+                    .map_err(|err| {
+                        format!(
+                            "Failed to get current heights from node {node_id_for_height_task} at {node_address_for_height}, error: {err}"
+                        )
+                    })?;
+
+                Ok(height)
+            });
 
             query_tasks.push((node_id, root_hash_check_task, latest_height_check_task));
         }
@@ -300,28 +326,33 @@ impl NodeChecker {
         for (node_id, root_hash_check_task, latest_height_check_task) in query_tasks {
             match root_hash_check_task.await {
                 Ok(Ok(state_root)) => {
-                    root_hash_check.node_results.insert(node_id, state_root);
+                    root_hash_check
+                        .node_results
+                        .insert(node_id.clone(), state_root);
                 }
                 Ok(Err(error_message)) => {
-                    root_hash_check.failed_nodes.push((node_id, error_message));
+                    root_hash_check
+                        .failed_nodes
+                        .push((node_id.clone(), error_message));
                 }
                 Err(join_error) => {
                     root_hash_check.failed_nodes.push((
-                        node_id,
+                        node_id.clone(),
                         format!("Root-hash query task failed to join: {join_error}"),
                     ));
                 }
             }
 
-            /*
             match latest_height_check_task.await {
                 Ok(Ok(height)) => {
-                    latest_height_check.node_results.insert(node_id, height);
+                    latest_height_check
+                        .node_results
+                        .insert(node_id.clone(), height);
                 }
                 Ok(Err(error_message)) => {
                     latest_height_check
                         .failed_nodes
-                        .push((node_id, error_message));
+                        .push((node_id.clone(), error_message));
                 }
                 Err(join_error) => {
                     latest_height_check.failed_nodes.push((
@@ -329,7 +360,7 @@ impl NodeChecker {
                         format!("Node height query task failed to join: {join_error}"),
                     ));
                 }
-            }*/
+            }
         }
 
         QueryOutput {
