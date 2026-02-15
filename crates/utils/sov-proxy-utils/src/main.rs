@@ -1,10 +1,8 @@
 use sov_metrics::init_metrics_tracker;
 use sov_metrics::track_metrics;
 use sov_metrics::MonitoringConfig;
-use sov_proxy_utils::RootHashCheck;
 use sov_proxy_utils::RootHashCheckMetric;
 use sov_proxy_utils::RootHashConsistency;
-use std::collections::HashMap;
 use std::time::Duration;
 
 #[tokio::main(flavor = "current_thread")]

@@ -117,19 +117,6 @@ impl NodeDiscoveryTask {
     }
 }
 
-/// Client for querying cluster information from the database.
-pub struct NodeDiscovery {
-    max_age: Duration,
-    pool: PgPool,
-    listener: PgListener,
-    prev_followers: BTreeSet<String>,
-    prev_leader_id: Option<String>,
-    path: PathBuf,
-    notifier: Option<Box<dyn ClusterUpdateNotifier>>,
-    sender: watch::Sender<ClusterInfo>,
-    pub(crate) receiver: watch::Receiver<ClusterInfo>,
-}
-
 #[derive(Debug, thiserror::Error)]
 enum HandleClusterUpdateError {
     #[error("Failed to fetch cluster info")]
@@ -148,6 +135,19 @@ impl HandleClusterUpdateError {
             Self::Notify(_) => "notify",
         }
     }
+}
+
+/// Client for querying cluster information from the database.
+pub struct NodeDiscovery {
+    max_age: Duration,
+    pool: PgPool,
+    listener: PgListener,
+    prev_followers: BTreeSet<String>,
+    prev_leader_id: Option<String>,
+    path: PathBuf,
+    notifier: Option<Box<dyn ClusterUpdateNotifier>>,
+    sender: watch::Sender<ClusterInfo>,
+    pub(crate) receiver: watch::Receiver<ClusterInfo>,
 }
 
 impl NodeDiscovery {
