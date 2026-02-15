@@ -11,7 +11,7 @@ pub struct RootHashCheckMetric {
 }
 
 impl RootHashCheckMetric {
-    pub fn from_check(check: &RootHashCheck) -> Self {
+    pub(crate) fn from_check(check: &RootHashCheck) -> Self {
         let nodes_ok = check.node_results.len() as u64;
         let nodes_failed = check.failed_nodes.len() as u64;
         let unique_state_roots = check.node_results.values().collect::<BTreeSet<_>>().len() as u64;

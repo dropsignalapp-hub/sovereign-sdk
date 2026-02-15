@@ -38,19 +38,19 @@ pub enum RootHashConsistency {
 
 /// Result of one cluster-wide root-hash comparison at a specific slot.
 #[derive(Debug, Default, Clone)]
-pub struct RootHashCheck {
+pub(crate) struct RootHashCheck {
     /// Slot number requested for this root-hash check.
-    pub slot_number: u64,
+    pub(crate) slot_number: u64,
     /// Per-node results: node_id -> state_root.
-    pub node_results: HashMap<String, String>,
+    pub(crate) node_results: HashMap<String, String>,
     /// Nodes that failed to return a root hash `(node_id, error_message)`.
-    pub failed_nodes: Vec<(String, String)>,
+    pub(crate) failed_nodes: Vec<(String, String)>,
 }
 
 impl RootHashCheck {
     /// Evaluates whether the observed root hashes are consistent.
     /// Returns `AllMatch` even when only one node responded.
-    pub fn check_consistency(&self) -> RootHashConsistency {
+    pub(crate) fn check_consistency(&self) -> RootHashConsistency {
         let mut values = self.node_results.values();
         let Some(first) = values.next() else {
             return RootHashConsistency::NoData;
@@ -101,8 +101,6 @@ impl RootHashCheck {
 
 /// Task returned when spawning the root-hash checker.
 pub struct ClusterRootHashCheckerTask {
-    /// Subscription receiver for root-hash check results.
-    pub receiver: watch::Receiver<RootHashCheck>,
     /// Join handle of the background root-hash checker task.
     pub(crate) handle: JoinHandle<()>,
 }
@@ -135,8 +133,6 @@ impl ClusterRootHashChecker {
 
     /// Spawns a task that periodically queries all nodes and verifies root-hash consistency.
     pub fn spawn(self) -> ClusterRootHashCheckerTask {
-        let (sender, receiver) = watch::channel(RootHashCheck::default());
-
         let handle: JoinHandle<()> = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(DEFAULT_ROOT_HASH_CHECK_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -172,7 +168,7 @@ impl ClusterRootHashChecker {
                 let slot_hash = &reference_slot.hash;
 
                 let root_hash_check = self
-                    .get_slot_root_hashes_in_parallel(nodes, slot_hash, slot_number)
+                    .query_nodes_in_parallel(nodes, slot_hash, slot_number)
                     .await;
 
                 sov_metrics::track_metrics(|tracker| {
@@ -183,11 +179,10 @@ impl ClusterRootHashChecker {
 
                 // Update the last checked slot number no matter what is the result of root_hash_check.
                 last_checked_slot_number = Some(root_hash_check.slot_number);
-                let _ = sender.send(root_hash_check);
             }
         });
 
-        ClusterRootHashCheckerTask { receiver, handle }
+        ClusterRootHashCheckerTask { handle }
     }
 
     async fn get_finalized_slot_for_comparison(&self, cluster_info: &ClusterInfo) -> Result<Slot> {
@@ -246,7 +241,7 @@ impl ClusterRootHashChecker {
             })
     }
 
-    async fn get_slot_root_hashes_in_parallel(
+    async fn query_nodes_in_parallel(
         &self,
         nodes: Vec<NodeInfo>,
         slot_hash: &str,
