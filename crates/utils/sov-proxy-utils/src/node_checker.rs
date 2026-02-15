@@ -44,17 +44,24 @@ pub enum RootHashConsistency {
 }
 
 pub(crate) struct QueryOutput {
+    /// Root-hash check results for the queried reference slot.
     root_hash_check: RootHashCheck,
+    /// Latest rollup-height check results collected from all nodes.
     latest_height_check: LatestHeightCheck,
 }
 
+/// Result of one cluster-wide latest-height collection round.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct LatestHeightCheck {
+    /// Per-node results: node_id -> current rollup height.
     pub(crate) node_results: HashMap<String, u64>,
+    /// Nodes that failed to return latest height `(node_id, error_message)`.
     pub(crate) failed_nodes: Vec<(String, String)>,
 }
 
 impl LatestHeightCheck {
+    /// Spawns a task that queries one node for `/modules/chain-state/state/current-heights`
+    /// and returns the rollup height component.
     fn spawn(
         http_client: reqwest::Client,
         node_id: String,
@@ -157,9 +164,9 @@ impl RootHashCheck {
     }
 }
 
-/// Task returned when spawning the root-hash checker.
+/// Task returned when spawning the node checker loop.
 pub struct NodeCheckerTask {
-    /// Join handle of the background root-hash checker task.
+    /// Join handle of the background checker task.
     pub(crate) handle: JoinHandle<()>,
 }
 
@@ -169,7 +176,7 @@ impl NodeCheckerTask {
     }
 }
 
-/// Periodically checks that all cluster nodes agree on the same finalized root hash.
+/// Periodically checks cluster-node root-hash consistency and collects latest heights.
 pub struct NodeChecker {
     cluster_info_receiver: watch::Receiver<ClusterInfo>,
     http_client: reqwest::Client,
@@ -189,7 +196,9 @@ impl NodeChecker {
         })
     }
 
-    /// Spawns a task that periodically queries all nodes and verifies root-hash consistency.
+    /// Spawns a task that periodically queries all nodes for:
+    /// - root hash at a reference finalized slot, and
+    /// - latest rollup height from chain-state.
     pub fn spawn(self) -> NodeCheckerTask {
         let handle: JoinHandle<()> = tokio::spawn(async move {
             let mut ticker = tokio::time::interval(DEFAULT_ROOT_HASH_CHECK_INTERVAL);
