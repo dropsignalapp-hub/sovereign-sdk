@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::node_check_metric::RootHashCheckMetric;
 use crate::node_discovery::ClusterInfo;
 use crate::node_discovery::NodeInfo;
@@ -280,7 +281,7 @@ impl NodeChecker {
                 Ok(slot.state_root)
             });
 
-            let latest_height_check_task = tokio::spawn(async move { 2 });
+            let latest_height_check_task = tokio::spawn(async move { 2u64 });
 
             query_tasks.push((node_id, root_hash_check_task, latest_height_check_task));
         }
@@ -311,6 +312,24 @@ impl NodeChecker {
                     ));
                 }
             }
+
+            /*
+            match latest_height_check_task.await {
+                Ok(Ok(height)) => {
+                    latest_height_check.node_results.insert(node_id, height);
+                }
+                Ok(Err(error_message)) => {
+                    latest_height_check
+                        .failed_nodes
+                        .push((node_id, error_message));
+                }
+                Err(join_error) => {
+                    latest_height_check.failed_nodes.push((
+                        node_id,
+                        format!("Node height query task failed to join: {join_error}"),
+                    ));
+                }
+            }*/
         }
 
         QueryOutput {
