@@ -62,6 +62,41 @@ impl RootHashCheck {
             RootHashConsistency::Mismatch
         }
     }
+
+    fn log_consistency(&self) {
+        let consistency = self.check_consistency();
+
+        if !self.failed_nodes.is_empty() {
+            tracing::warn!(
+                slot_number = self.slot_number,
+                failed_nodes = ?self.failed_nodes,
+                "Failed to fetch root hash from some cluster nodes, will compare root hash from the remaining"
+            );
+        }
+
+        match consistency {
+            RootHashConsistency::AllMatch => {
+                tracing::debug!(
+                    slot_number = self.slot_number,
+                    "Cluster root hashes are consistent"
+                );
+            }
+            RootHashConsistency::Mismatch => {
+                tracing::error!(
+                    slot_number = self.slot_number,
+                    root_hashes = ?self.node_results,
+                    "Cluster root hash mismatch detected"
+                );
+            }
+            RootHashConsistency::NoData => {
+                tracing::warn!(
+                    slot_number = self.slot_number,
+                    failed_nodes = ?self.failed_nodes,
+                    "No root hashes collected from cluster nodes"
+                );
+            }
+        }
+    }
 }
 
 /// Task returned when spawning the root-hash checker.
@@ -144,38 +179,7 @@ impl ClusterRootHashChecker {
                     tracker.submit(RootHashCheckMetric::from_check(&root_hash_check));
                 });
 
-                let consistency = root_hash_check.check_consistency();
-
-                if !root_hash_check.failed_nodes.is_empty() {
-                    tracing::warn!(
-                        slot_number = root_hash_check.slot_number,
-                        failed_nodes = ?root_hash_check.failed_nodes,
-                        "Failed to fetch root hash from some cluster nodes, will compare root hash from the remaining"
-                    );
-                }
-
-                match consistency {
-                    RootHashConsistency::AllMatch => {
-                        tracing::debug!(
-                            slot_number = root_hash_check.slot_number,
-                            "Cluster root hashes are consistent"
-                        );
-                    }
-                    RootHashConsistency::Mismatch => {
-                        tracing::error!(
-                            slot_number = root_hash_check.slot_number,
-                            root_hashes = ?root_hash_check.node_results,
-                            "Cluster root hash mismatch detected"
-                        );
-                    }
-                    RootHashConsistency::NoData => {
-                        tracing::warn!(
-                            slot_number = root_hash_check.slot_number,
-                            failed_nodes = ?root_hash_check.failed_nodes,
-                            "No root hashes collected from cluster nodes"
-                        );
-                    }
-                }
+                root_hash_check.log_consistency();
 
                 // Update the last checked slot number no matter what is the result of root_hash_check.
                 last_checked_slot_number = Some(root_hash_check.slot_number);
