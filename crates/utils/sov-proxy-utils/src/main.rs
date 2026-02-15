@@ -2,7 +2,6 @@ use sov_metrics::init_metrics_tracker;
 use sov_metrics::track_metrics;
 use sov_metrics::MonitoringConfig;
 use sov_proxy_utils::RootHashCheckMetric;
-use sov_proxy_utils::RootHashConsistency;
 use std::time::Duration;
 
 #[tokio::main(flavor = "current_thread")]
@@ -21,7 +20,6 @@ async fn main() {
         //let consistency = check.check_consistency();
         track_metrics(|tracker| {
             tracker.submit(RootHashCheckMetric {
-                outcome: RootHashConsistency::AllMatch,
                 slot_number,
                 nodes_ok: slot_number,
                 nodes_failed: 0,

@@ -150,10 +150,7 @@ impl ClusterRootHashChecker {
 
                 let consistency = root_hash_check.check_consistency();
                 sov_metrics::track_metrics(|tracker| {
-                    tracker.submit(RootHashCheckMetric::from_check(
-                        &root_hash_check,
-                        consistency,
-                    ));
+                    tracker.submit(RootHashCheckMetric::from_check(&root_hash_check));
                 });
 
                 match consistency {
