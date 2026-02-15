@@ -1,6 +1,7 @@
 mod cluster_info_service;
 mod file_writer;
 mod node_discovery;
+mod node_discovery_metrics;
 mod root_hash_check_metric;
 mod root_hash_checker;
 pub use cluster_info_service::*;

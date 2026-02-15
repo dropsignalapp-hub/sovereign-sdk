@@ -1,5 +1,8 @@
 //! Utilities for discovering cluster nodes from PostgreSQL and persisting snapshots.
 use crate::file_writer::write_to_file_atomically;
+use crate::node_discovery_metrics::ClusterUpdateFailureKind;
+use crate::node_discovery_metrics::ClusterUpdateFailureMetric;
+use crate::node_discovery_metrics::ClusterUpdateFailureStage;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use sqlx::postgres::{PgListener, PgPool};
@@ -129,6 +132,49 @@ pub struct NodeDiscovery {
     pub(crate) receiver: watch::Receiver<ClusterInfo>,
 }
 
+#[derive(Debug)]
+enum HandleClusterUpdateError {
+    GetClusterInfo(anyhow::Error),
+    WriteClusterFile(anyhow::Error),
+    Notify(anyhow::Error),
+}
+
+impl HandleClusterUpdateError {
+    fn stage(&self) -> ClusterUpdateFailureStage {
+        match self {
+            Self::GetClusterInfo(_) => ClusterUpdateFailureStage::GetClusterInfo,
+            Self::WriteClusterFile(_) => ClusterUpdateFailureStage::WriteClusterFile,
+            Self::Notify(_) => ClusterUpdateFailureStage::Notify,
+        }
+    }
+
+    fn error_kind(&self) -> ClusterUpdateFailureKind {
+        match self {
+            Self::GetClusterInfo(error) | Self::WriteClusterFile(error) => {
+                classify_error_kind(error)
+            }
+            Self::Notify(error) => {
+                let kind = classify_error_kind(error);
+                if kind == ClusterUpdateFailureKind::Other {
+                    ClusterUpdateFailureKind::Notifier
+                } else {
+                    kind
+                }
+            }
+        }
+    }
+}
+
+fn classify_error_kind(error: &anyhow::Error) -> ClusterUpdateFailureKind {
+    if error.chain().any(|cause| cause.is::<sqlx::Error>()) {
+        ClusterUpdateFailureKind::Db
+    } else if error.chain().any(|cause| cause.is::<std::io::Error>()) {
+        ClusterUpdateFailureKind::Io
+    } else {
+        ClusterUpdateFailureKind::Other
+    }
+}
+
 impl NodeDiscovery {
     /// Creates a new NodeDiscovery with a connection pool and custom max_age.
     ///
@@ -230,7 +276,17 @@ impl NodeDiscovery {
         let handle = tokio::spawn(async move {
             loop {
                 if let Err(error) = self.handle_cluster_update().await {
-                    tracing::warn!(?error, "Cluster update failed");
+                    let stage = error.stage();
+                    let error_kind = error.error_kind();
+                    tracing::warn!(
+                        stage = stage.as_tag(),
+                        error_kind = error_kind.as_tag(),
+                        ?error,
+                        "Cluster update failed"
+                    );
+                    sov_metrics::track_metrics(|tracker| {
+                        tracker.submit(ClusterUpdateFailureMetric::new(stage, error_kind));
+                    });
                     tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
 
@@ -245,8 +301,11 @@ impl NodeDiscovery {
         NodeDiscoveryTask { receiver, handle }
     }
 
-    async fn handle_cluster_update(&mut self) -> anyhow::Result<()> {
-        let info = self.get_cluster_info().await?;
+    async fn handle_cluster_update(&mut self) -> std::result::Result<(), HandleClusterUpdateError> {
+        let info = self
+            .get_cluster_info()
+            .await
+            .map_err(HandleClusterUpdateError::GetClusterInfo)?;
         let leader_id = info.leader_id();
 
         let followers: BTreeSet<_> = info.followers.keys().cloned().collect();
@@ -278,12 +337,17 @@ impl NodeDiscovery {
         }
 
         let content = info.to_file_content();
-        write_to_file_atomically(&self.path, &content).await?;
+        write_to_file_atomically(&self.path, &content)
+            .await
+            .map_err(HandleClusterUpdateError::WriteClusterFile)?;
         tracing::info!(?self.path, content, "Cluster info file updated");
 
         // Notify watchers that the cluster was updated.
         if let Some(notifier) = &mut self.notifier {
-            notifier.on_cluster_update(&info).await?;
+            notifier
+                .on_cluster_update(&info)
+                .await
+                .map_err(HandleClusterUpdateError::Notify)?;
         }
 
         self.prev_followers = followers;
