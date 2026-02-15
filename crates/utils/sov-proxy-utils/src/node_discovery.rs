@@ -1,8 +1,6 @@
 //! Utilities for discovering cluster nodes from PostgreSQL and persisting snapshots.
 use crate::file_writer::write_to_file_atomically;
-use crate::node_discovery_metrics::ClusterUpdateFailureKind;
 use crate::node_discovery_metrics::ClusterUpdateFailureMetric;
-use crate::node_discovery_metrics::ClusterUpdateFailureStage;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use sqlx::postgres::{PgListener, PgPool};
@@ -132,46 +130,23 @@ pub struct NodeDiscovery {
     pub(crate) receiver: watch::Receiver<ClusterInfo>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 enum HandleClusterUpdateError {
-    GetClusterInfo(anyhow::Error),
-    WriteClusterFile(anyhow::Error),
-    Notify(anyhow::Error),
+    #[error("Failed to fetch cluster info")]
+    GetClusterInfo(#[source] anyhow::Error),
+    #[error("Failed to write cluster info file")]
+    WriteClusterFile(#[source] anyhow::Error),
+    #[error("Failed to notify on cluster update")]
+    Notify(#[source] anyhow::Error),
 }
 
 impl HandleClusterUpdateError {
-    fn stage(&self) -> ClusterUpdateFailureStage {
+    fn stage(&self) -> &'static str {
         match self {
-            Self::GetClusterInfo(_) => ClusterUpdateFailureStage::GetClusterInfo,
-            Self::WriteClusterFile(_) => ClusterUpdateFailureStage::WriteClusterFile,
-            Self::Notify(_) => ClusterUpdateFailureStage::Notify,
+            Self::GetClusterInfo(_) => "get_cluster_info",
+            Self::WriteClusterFile(_) => "write_cluster_file",
+            Self::Notify(_) => "notify",
         }
-    }
-
-    fn error_kind(&self) -> ClusterUpdateFailureKind {
-        match self {
-            Self::GetClusterInfo(error) | Self::WriteClusterFile(error) => {
-                classify_error_kind(error)
-            }
-            Self::Notify(error) => {
-                let kind = classify_error_kind(error);
-                if kind == ClusterUpdateFailureKind::Other {
-                    ClusterUpdateFailureKind::Notifier
-                } else {
-                    kind
-                }
-            }
-        }
-    }
-}
-
-fn classify_error_kind(error: &anyhow::Error) -> ClusterUpdateFailureKind {
-    if error.chain().any(|cause| cause.is::<sqlx::Error>()) {
-        ClusterUpdateFailureKind::Db
-    } else if error.chain().any(|cause| cause.is::<std::io::Error>()) {
-        ClusterUpdateFailureKind::Io
-    } else {
-        ClusterUpdateFailureKind::Other
     }
 }
 
@@ -277,15 +252,10 @@ impl NodeDiscovery {
             loop {
                 if let Err(error) = self.handle_cluster_update().await {
                     let stage = error.stage();
-                    let error_kind = error.error_kind();
-                    tracing::warn!(
-                        stage = stage.as_tag(),
-                        error_kind = error_kind.as_tag(),
-                        ?error,
-                        "Cluster update failed"
-                    );
+
+                    tracing::warn!(stage, ?error, "Cluster update failed");
                     sov_metrics::track_metrics(|tracker| {
-                        tracker.submit(ClusterUpdateFailureMetric::new(stage, error_kind));
+                        tracker.submit(ClusterUpdateFailureMetric { stage });
                     });
                     tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
@@ -301,7 +271,7 @@ impl NodeDiscovery {
         NodeDiscoveryTask { receiver, handle }
     }
 
-    async fn handle_cluster_update(&mut self) -> std::result::Result<(), HandleClusterUpdateError> {
+    async fn handle_cluster_update(&mut self) -> Result<(), HandleClusterUpdateError> {
         let info = self
             .get_cluster_info()
             .await
