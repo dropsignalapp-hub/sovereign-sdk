@@ -140,6 +140,12 @@ impl ClusterRootHashChecker {
                     .get_slot_root_hashes_in_parallel(nodes, slot_hash, slot_number)
                     .await;
 
+                sov_metrics::track_metrics(|tracker| {
+                    tracker.submit(RootHashCheckMetric::from_check(&root_hash_check));
+                });
+
+                let consistency = root_hash_check.check_consistency();
+
                 if !root_hash_check.failed_nodes.is_empty() {
                     tracing::warn!(
                         slot_number = root_hash_check.slot_number,
@@ -147,11 +153,6 @@ impl ClusterRootHashChecker {
                         "Failed to fetch root hash from some cluster nodes, will compare root hash from the remaining"
                     );
                 }
-
-                let consistency = root_hash_check.check_consistency();
-                sov_metrics::track_metrics(|tracker| {
-                    tracker.submit(RootHashCheckMetric::from_check(&root_hash_check));
-                });
 
                 match consistency {
                     RootHashConsistency::AllMatch => {
