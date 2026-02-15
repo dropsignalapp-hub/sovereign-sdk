@@ -269,12 +269,15 @@ impl NodeChecker {
 
                 Ok(slot.state_root)
             });
-            query_tasks.push((node_id, root_hash_check_task));
+
+            let latest_height_check_task = tokio::spawn(async move { 2 });
+
+            query_tasks.push((node_id, root_hash_check_task, latest_height_check_task));
         }
 
         let mut node_results = HashMap::new();
         let mut failed_nodes = Vec::new();
-        for (node_id, root_hash_check_task) in query_tasks {
+        for (node_id, root_hash_check_task, latest_height_check_task) in query_tasks {
             match root_hash_check_task.await {
                 Ok(Ok(state_root)) => {
                     node_results.insert(node_id, state_root);
