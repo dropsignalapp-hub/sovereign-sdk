@@ -33,7 +33,7 @@ The core tooling for the SDK lives in the `crates` directory. Inside, you'll fin
 ### Module System
 
 The `module-system` crate defines interfaces that make it easy to re-use business logic across different rollups (located in `sov-modules-api`). It also provides a large collection
-of pre-build modules for common functionality. Some examples include...
+of pre-built modules for common functionality. Some examples include...
  - The `bank` module for creating and transferring tokens
  - The `paymaster` module for sponsoring transactions
  - The `hyperlane` modules, which support efficient bridging to and from Sovereign SDK rollups.
